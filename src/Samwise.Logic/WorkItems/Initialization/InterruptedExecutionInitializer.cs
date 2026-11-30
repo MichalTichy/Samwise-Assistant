@@ -9,7 +9,7 @@ using Shared.Infrastructure.Persistence.Repositories;
 
 namespace Samwise.Logic.WorkItems.Initialization;
 
-/// <summary>Samwise runs as one web process. Before it accepts work, old execution claims are uncertain.</summary>
+/// <summary>Samwise runs as one web process. Recover interrupted planning and execution before accepting work.</summary>
 public sealed class InterruptedExecutionInitializer(IRepository<WorkItem> workItems,
     IRepository<AgentInvocation> invocations, TimeProvider clock, IWorkItemEventPublisher events) : InitializerBase
 {
@@ -19,6 +19,20 @@ public sealed class InterruptedExecutionInitializer(IRepository<WorkItem> workIt
 
     protected override async Task RunInitializationLogicAsync()
     {
+        foreach (var item in await workItems.ListAsync(new PlanningWorkItemsSpecification()))
+        {
+            var running = await invocations.ListAsync(new RunningPlanningInvocationsSpecification(item.Id));
+            item.MarkPlanningFailed(clock.GetUtcNow(), TaskErrors.InterruptedPlanning);
+            foreach (var invocation in running)
+            {
+                invocation.Status = AgentInvocationStatus.Failed;
+                invocation.Error = TaskErrors.InterruptedPlanning;
+                invocation.FinishedAt = clock.GetUtcNow();
+            }
+            await PersistAsync(item, running);
+            await events.PublishAsync(item);
+        }
+
         foreach (var item in await workItems.ListAsync(new ExecutingWorkItemsSpecification()))
         {
             var running = await invocations.ListAsync(new RunningExecutionInvocationsSpecification(item.Id));

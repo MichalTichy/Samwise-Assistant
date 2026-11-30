@@ -21,4 +21,5 @@
 <data name="SourceUnavailable" xml:space="preserve"><value>The external task could not be verified. Refresh its source before approving execution again.</value></data>
 <data name="InterruptedExecution" xml:space="preserve"><value>Samwise restarted during execution. The external result is unknown and the upstream agent may still be running. Reconcile its invocation and external effects before closing this work item; no automatic retry was scheduled.</value></data>
 <data name="ChangedSource" xml:space="preserve"><value>Review the changed Todoist instructions and verify whether additional work is required. Preserve completed effects.</value></data>
+  <data name="InterruptedPlanning" xml:space="preserve"><value>Planning was interrupted. Replan this work item to try again.</value></data>
 </root>

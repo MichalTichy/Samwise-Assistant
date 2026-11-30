@@ -7,6 +7,7 @@ public static class TaskErrors
 {
     public static string ChangedSource => Manager.GetString(nameof(ChangedSource), CultureInfo.CurrentUICulture)!;
     public static string InterruptedExecution => Manager.GetString(nameof(InterruptedExecution), CultureInfo.CurrentUICulture)!;
+    public static string InterruptedPlanning => Manager.GetString(nameof(InterruptedPlanning), CultureInfo.CurrentUICulture)!;
     public static string SourceUnavailable => Manager.GetString(nameof(SourceUnavailable), CultureInfo.CurrentUICulture)!;
     public static string ExternalSourceOwned => Manager.GetString(nameof(ExternalSourceOwned), CultureInfo.CurrentUICulture)!;
     private static readonly ResourceManager Manager = new(typeof(TaskErrors));

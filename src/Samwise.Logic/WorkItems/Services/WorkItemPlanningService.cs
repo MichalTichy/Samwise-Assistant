@@ -30,12 +30,11 @@ internal sealed class WorkItemPlanningService(
         }
 
         var revision = workItem.Revision;
-        var planNumber = workItem.ReservePlanNumber(timeProvider.GetUtcNow());
-        await workItemRepository.UpdateAsync(workItem, cancellationToken);
-
         AgentInvocation? invocation = null;
         try
         {
+            var planNumber = workItem.ReservePlanNumber(timeProvider.GetUtcNow());
+            await workItemRepository.UpdateAsync(workItem, cancellationToken);
             var prompt = await promptBuilder.BuildPlanningAsync(workItem.Id, cancellationToken);
 
             invocation = await invocationService.StartAsync(
@@ -223,6 +222,16 @@ internal sealed class WorkItemPlanningService(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Cancellation can happen during prompt/catalog preparation, before an invocation exists.
+            // Persist recovery independently of the cancelled page/request token.
+            var currentWorkItem = await workItemRepository.GetByIdAsync(workItem.Id, CancellationToken.None);
+            if (currentWorkItem?.Revision == revision && currentWorkItem.Status == WorkItemStatus.Planning)
+            {
+                currentWorkItem.MarkPlanningFailed(timeProvider.GetUtcNow(), Samwise.Domain.Tasks.TaskErrors.InterruptedPlanning);
+                await workItemRepository.UpdateAsync(currentWorkItem, CancellationToken.None);
+                await eventPublisher.PublishAsync(currentWorkItem);
+            }
+
             if (invocation is not null)
             {
                 await invocationService.FailAsync(

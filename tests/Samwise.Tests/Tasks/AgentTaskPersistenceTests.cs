@@ -85,6 +85,33 @@ public sealed class AgentTaskPersistenceTests
         Assert.Empty(await Repository<WorkItem>(store).ListAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupMakesInterruptedPlanningRetryable(bool hasInvocation)
+    {
+        if (CreateStore() is not { } store) return;
+        await using var dispose = store;
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        var item = WorkItem.CreateFromInbound("Prepare invoice", null, Now);
+        await Repository<WorkItem>(store).AddAsync(item);
+        var invocations = Repository<Samwise.Domain.Agents.AgentInvocation>(store);
+        var invocation = new Samwise.Domain.Agents.AgentInvocation { Id = "interrupted-planning", WorkItemId = item.Id,
+            Profile = "Planning", Status = Samwise.Domain.Agents.AgentInvocationStatus.Running, StartedAt = Now.AddMinutes(-5) };
+        if (hasInvocation) await invocations.AddAsync(invocation);
+        await new Samwise.Logic.WorkItems.Initialization.InterruptedExecutionInitializer(Repository<WorkItem>(store),
+            invocations, new Clock(Now), new NoEvents())
+            .InitializeAsync(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        item = await Repository<WorkItem>(store).GetRequiredByIdAsync(item.Id);
+        Assert.Equal(WorkItemStatus.NeedsAttention, item.Status);
+        if (hasInvocation)
+            Assert.Equal(Samwise.Domain.Agents.AgentInvocationStatus.Failed,
+                (await invocations.GetRequiredByIdAsync(invocation.Id)).Status);
+        item.Replan(Now.AddMinutes(1));
+        Assert.Equal(WorkItemStatus.Planning, item.Status);
+    }
+
     [Fact]
     public async Task StartupMakesInterruptedExecutionReconcileableWithoutRepeatingEffects()
     {

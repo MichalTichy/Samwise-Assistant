@@ -21,6 +21,41 @@ public sealed class WorkItemPlanningServiceTests
         new(2026, 9, 14, 12, 0, 0, TimeSpan.Zero);
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task CancelledPlanningBecomesRetryableWithoutOverwritingANewerRevision(bool duringPreparation, bool newerRevision)
+    {
+        var workItem = DomainWorkItem.CreateFromInbound("Prepare invoice", null, Now);
+        using var cancellation = new CancellationTokenSource();
+        void Cancel()
+        {
+            if (newerRevision) workItem.AddContext("New owner context", Now.AddMinutes(1));
+            cancellation.Cancel();
+            cancellation.Token.ThrowIfCancellationRequested();
+        }
+        var invocations = new StubInvocationService();
+        var events = new RecordingEventPublisher();
+        var service = new WorkItemPlanningService(new WorkItemRepository(workItem),
+            new StubAgentRuntime(null) { BeforePlanning = duringPreparation ? null : Cancel },
+            new StubPromptBuilder { BeforePlanning = duringPreparation ? Cancel : null },
+            invocations, events, new StubAutomaticApprovalService(), new FixedTimeProvider(Now),
+            NullLogger<WorkItemPlanningService>.Instance);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.PlanAsync(workItem.Id, cancellation.Token));
+
+        Assert.Equal(newerRevision ? WorkItemStatus.Planning : WorkItemStatus.NeedsAttention, workItem.Status);
+        Assert.Equal(!duringPreparation, invocations.Failed);
+        Assert.Equal(!newerRevision, events.Published.Any(e => e is PlanningFailed));
+        if (!newerRevision)
+        {
+            workItem.Replan(Now.AddMinutes(2));
+            Assert.Equal(WorkItemStatus.Planning, workItem.Status);
+        }
+    }
+
+    [Theory]
     [InlineData(ExecutionDisposition.Succeeded, WorkItemStatus.Completed)]
     [InlineData(ExecutionDisposition.Failed, WorkItemStatus.NeedsAttention)]
     [InlineData(ExecutionDisposition.OutcomeUnknown, WorkItemStatus.OutcomeUnknown)]
@@ -205,6 +240,7 @@ public sealed class WorkItemPlanningServiceTests
 
     private sealed class StubAgentRuntime(PlannerResult? result, ExecutionResult? executionResult = null) : IAgentRuntime
     {
+        public Action? BeforePlanning { get; init; }
         public int ExecutionCalls { get; private set; }
         public Task<IntakeResult> ClassifyAsync(
             IntakeRequest request,
@@ -212,7 +248,11 @@ public sealed class WorkItemPlanningServiceTests
 
         public Task<PlannerResult> PlanAsync(
             PlannerRequest request,
-            CancellationToken cancellationToken = default) => Task.FromResult(result!);
+            CancellationToken cancellationToken = default)
+        {
+            BeforePlanning?.Invoke();
+            return Task.FromResult(result!);
+        }
 
         public Task<ExecutionResult> ExecuteAsync(
             ExecutionRequest request,
@@ -229,6 +269,7 @@ public sealed class WorkItemPlanningServiceTests
 
     private sealed class StubPromptBuilder : IAgentPromptBuilder
     {
+        public Action? BeforePlanning { get; init; }
         private static readonly ToolCatalogSnapshot EmptyCatalog = new("empty", "{}", []);
 
         public Task<IntakeAgentPrompt> BuildIntakeAsync(
@@ -237,7 +278,10 @@ public sealed class WorkItemPlanningServiceTests
 
         public Task<PlanningAgentPrompt> BuildPlanningAsync(
             string workItemId,
-            CancellationToken cancellationToken) => Task.FromResult(new PlanningAgentPrompt(
+            CancellationToken cancellationToken)
+        {
+            BeforePlanning?.Invoke();
+            return Task.FromResult(new PlanningAgentPrompt(
                 "Plan the work.",
                 new AgentRunConfiguration("test-model", "medium"),
                 EmptyCatalog,
@@ -245,6 +289,7 @@ public sealed class WorkItemPlanningServiceTests
                 Array.Empty<Playbook>(),
                 AgentConfiguration.DocumentId,
                 Now));
+        }
 
         public Task<ExecutionAgentPrompt> BuildExecutionAsync(
             string workItemId,
@@ -277,6 +322,7 @@ public sealed class WorkItemPlanningServiceTests
         };
 
         public bool Completed { get; private set; }
+        public bool Failed { get; private set; }
 
         public Task<AgentInvocation> StartAsync(
             AgentInvocationStart request,
@@ -296,7 +342,12 @@ public sealed class WorkItemPlanningServiceTests
             string agentInvocationId,
             AgentInvocationStatus status,
             string error,
-            CancellationToken cancellationToken) => throw new InvalidOperationException(error);
+            CancellationToken cancellationToken)
+        {
+            Assert.False(cancellationToken.IsCancellationRequested);
+            Failed = true;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class WorkItemRepository(DomainWorkItem workItem) : IRepository<DomainWorkItem>

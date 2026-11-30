@@ -88,7 +88,7 @@ public sealed class AgentTaskPersistenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task StartupMakesInterruptedPlanningRetryable(bool hasInvocation)
+    public async Task StartupPreservesQueuedPlanningAndMakesInterruptedInvocationsRetryable(bool hasInvocation)
     {
         if (CreateStore() is not { } store) return;
         await using var dispose = store;
@@ -104,11 +104,11 @@ public sealed class AgentTaskPersistenceTests
             .InitializeAsync(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
         item = await Repository<WorkItem>(store).GetRequiredByIdAsync(item.Id);
-        Assert.Equal(WorkItemStatus.NeedsAttention, item.Status);
+        Assert.Equal(hasInvocation ? WorkItemStatus.NeedsAttention : WorkItemStatus.Planning, item.Status);
         if (hasInvocation)
             Assert.Equal(Samwise.Domain.Agents.AgentInvocationStatus.Failed,
                 (await invocations.GetRequiredByIdAsync(invocation.Id)).Status);
-        item.Replan(Now.AddMinutes(1));
+        if (hasInvocation) item.Replan(Now.AddMinutes(1));
         Assert.Equal(WorkItemStatus.Planning, item.Status);
     }
 
@@ -160,7 +160,7 @@ public sealed class AgentTaskPersistenceTests
         Assert.Equal(task.Id, (await workItems.GetRequiredByIdAsync(workItemId)).AgentTaskId);
         var input = Assert.IsType<ScheduledTaskInboundEvent>(Assert.Single(await inputs.ListAsync()));
         Assert.Equal(InboundEventStatus.Pending, input.Status);
-        var planning = new RecordingPlanning();
+        var planning = new RecordingQueue();
         var processor = new InboundEventProcessingService(new NoIntake(), planning, inputs);
         await processor.ProcessAsync(input.Id, CancellationToken.None);
         await processor.ProcessAsync(input.Id, CancellationToken.None);
@@ -455,6 +455,25 @@ public sealed class AgentTaskPersistenceTests
         }
     }
 
+    [Fact]
+    public async Task PendingWorkItemRecoverySelectsOnlyPersistedPlanningAndApprovedWork()
+    {
+        if (CreateStore() is not { } store) return;
+        await using var dispose = store;
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        var repository = Repository<WorkItem>(store);
+        var expected = new List<string>();
+        foreach (var status in Enum.GetValues<WorkItemStatus>())
+        {
+            var item = WorkItem.CreateFromInbound("Recovery candidate", null, Now);
+            item.Status = status;
+            await repository.AddAsync(item);
+            if (status is WorkItemStatus.Planning or WorkItemStatus.Approved) expected.Add(item.Id);
+        }
+        var pending = await repository.ListAsync(new Samwise.Logic.WorkItems.Specifications.PendingWorkItemProcessingSpecification());
+        Assert.Equal(expected.Order(), pending.Order());
+    }
+
     private static IDocumentStore? CreateStore(bool isolated = true)
     {
         var connection = Environment.GetEnvironmentVariable("SAMWISE_TEST_POSTGRES");
@@ -492,10 +511,11 @@ public sealed class AgentTaskPersistenceTests
     }
     private sealed class NoEvents : IWorkItemEventPublisher
     { public Task PublishAsync(WorkItem workItem) => Task.CompletedTask; }
-    private sealed class RecordingPlanning : IWorkItemPlanningService
+    private sealed class RecordingQueue : IWorkItemProcessingQueue
     {
         public List<string> Calls { get; } = [];
-        public Task PlanAsync(string id, CancellationToken cancellationToken) { Calls.Add(id); return Task.CompletedTask; }
+        public void Enqueue(string id) => Calls.Add(id);
+        public ValueTask<string> DequeueAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
     private sealed class NoIntake : IInboundEventClassificationService
     {

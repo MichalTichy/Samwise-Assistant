@@ -10,7 +10,7 @@ namespace Samwise.Infrastructure.Mcp.Tools;
 public sealed class WorkItemActionTools(ISender sender)
 {
     [McpServerTool(Name = "replan_work_item")]
-    [Description("Invalidates the current unexecuted plan or pending planning question and immediately generates a new plan from the Work Item's current data. Previous plans and agent activity remain in history.")]
+    [Description("Invalidates the current unexecuted plan or pending planning question and queues background planning from the Work Item's current data. Previous plans and agent activity remain in history.")]
     public async Task<string> ReplanWorkItemAsync(
         [Description("The Work Item ID returned by list_work_items. It must be awaiting user input, approval, or in NeedsAttention.")]
         string workItemId,
@@ -20,12 +20,12 @@ public sealed class WorkItemActionTools(ISender sender)
         return SamwiseMcpJson.Serialize(new
         {
             workItemId,
-            replanCompleted = true
+            planningQueued = true
         });
     }
 
     [McpServerTool(Name = "restore_work_item")]
-    [Description("Restores a discarded Work Item and immediately generates a new plan. Existing plans and discard history remain available for audit.")]
+    [Description("Restores a discarded Work Item and queues background planning. Existing plans and discard history remain available for audit.")]
     public async Task<string> RestoreWorkItemAsync(
         [Description("The discarded Work Item ID returned by list_work_items.")]
         string workItemId,
@@ -40,7 +40,7 @@ public sealed class WorkItemActionTools(ISender sender)
     }
 
     [McpServerTool(Name = "reopen_completed_work_item")]
-    [Description("Reopens a completed Work Item whose real-world outcome remains unfinished, preserves its previous completion in the history, and generates a new plan. Does not repeat the previous execution automatically.")]
+    [Description("Reopens a completed Work Item whose real-world outcome remains unfinished, preserves its previous completion in the history, and queues background planning. Does not repeat the previous execution automatically.")]
     public async Task<string> ReopenCompletedWorkItemAsync(
         [Description("The completed Work Item ID returned by list_work_items.")]
         string workItemId,

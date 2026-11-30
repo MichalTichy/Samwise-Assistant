@@ -15,7 +15,7 @@ public sealed record RejectWorkItemPlanUsecase(
 
 internal sealed class RejectWorkItemPlanUsecaseHandler(
     IRepository<DomainWorkItem> workItemRepository,
-    IWorkItemPlanningService planningService,
+    IWorkItemProcessingQueue processingQueue,
     IWorkItemEventPublisher eventPublisher,
     TimeProvider timeProvider) : IRequestHandler<RejectWorkItemPlanUsecase>
 {
@@ -25,6 +25,6 @@ internal sealed class RejectWorkItemPlanUsecaseHandler(
         workItem.Reject(request.PlanId, request.WorkItemRevision, request.Feedback, timeProvider.GetUtcNow());
         await workItemRepository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        processingQueue.Enqueue(workItem.Id);
     }
 }

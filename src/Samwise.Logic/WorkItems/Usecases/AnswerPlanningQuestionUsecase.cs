@@ -14,7 +14,7 @@ public sealed record AnswerPlanningQuestionUsecase(
 
 internal sealed class AnswerPlanningQuestionUsecaseHandler(
     IRepository<DomainWorkItem> workItemRepository,
-    IWorkItemPlanningService planningService,
+    IWorkItemProcessingQueue processingQueue,
     IWorkItemEventPublisher eventPublisher,
     TimeProvider timeProvider) : IRequestHandler<AnswerPlanningQuestionUsecase>
 {
@@ -28,6 +28,6 @@ internal sealed class AnswerPlanningQuestionUsecaseHandler(
             timeProvider.GetUtcNow());
         await workItemRepository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        processingQueue.Enqueue(workItem.Id);
     }
 }

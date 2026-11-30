@@ -21,6 +21,7 @@ public sealed class WebInstaller : IInstaller
         services.Configure<ManualInputApiOptions>(
             configuration.GetSection(ManualInputApiOptions.SectionName));
         services.AddHostedService<InboundEventProcessingBackgroundService>();
+        services.AddHostedService<Samwise.Web.WorkItems.WorkItemProcessingBackgroundService>();
         services.AddHostedService<DailyAutoExecutionSummaryBackgroundService>();
         services.AddHostedService<Samwise.Web.Tasks.ScheduledTasksBackgroundService>();
     }

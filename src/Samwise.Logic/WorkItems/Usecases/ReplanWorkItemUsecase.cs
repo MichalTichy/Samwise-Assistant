@@ -9,7 +9,7 @@ public sealed record ReplanWorkItemUsecase(string WorkItemId) : IRequest;
 
 internal sealed class ReplanWorkItemUsecaseHandler(
     IRepository<DomainWorkItem> repository,
-    IWorkItemPlanningService planningService,
+    IWorkItemProcessingQueue processingQueue,
     IWorkItemEventPublisher eventPublisher,
     TimeProvider timeProvider) : IRequestHandler<ReplanWorkItemUsecase>
 {
@@ -19,6 +19,6 @@ internal sealed class ReplanWorkItemUsecaseHandler(
         workItem.Replan(timeProvider.GetUtcNow());
         await repository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        processingQueue.Enqueue(workItem.Id);
     }
 }

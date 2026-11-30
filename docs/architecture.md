@@ -18,11 +18,13 @@ ProcessEmailsUsecase(Unread) -> EmailInboundEvent
 ProcessTeamsInputsUsecase -> TeamsConversationInboundEvent | TeamsTranscriptInboundEvent
 ```
 
-Input operations call `InboundEventCaptureService`, which uses `Source + ExternalId` for connector-level deduplication. A deterministic key has a database unique constraint. The service stores an `InboundEvent` in `Pending` state and calls the inbound-event processing service, which performs classification and, when the result is actionable, planning.
+Input operations call `InboundEventCaptureService`, which uses `Source + ExternalId` for connector-level deduplication. A deterministic key has a database unique constraint. The service stores an `InboundEvent` in `Pending` state and wakes the inbound-event background worker. That worker performs classification and queues actionable work items for background planning.
 
 Manual web text stores the entered text on `ManualInboundEvent`. The IMAP adapter stores account and message metadata plus a normalized body on `EmailInboundEvent` or `SentEmailInboundEvent`; their stable external identity is account ID, mailbox, UIDVALIDITY, and UID. Each derived event computes its intake text from its source fields. A related sent message is appended to an active Work Item like any other new context, invalidating the current plan before reassessment. Teams sources follow the same rule. Todoist is an opt-in external task source under `/tasks`, synchronized directly into `AgentTask` rather than Intake. Its historical input documents remain readable. Connectors do not create or modify work items themselves.
 
 Use cases represent external triggers only: a user action, an endpoint request, or a newly received input event. A use-case handler coordinates the integral steps of that operation by calling scoped processing, classification, planning, execution, and invocation-lifecycle services. It never sends another use case.
+
+Accepted work runs independently of the initiating page or HTTP request. Work-item actions persist their transition, publish events, and enqueue the work item ID. A single work-item background worker opens a fresh DI scope and re-reads persisted state before planning or executing the current approved plan. Only host shutdown cancels the worker. Queue entries are wake-ups rather than snapshots or authorization. Startup and idle recovery scan persisted `Planning` and `Approved` states to recover lost wake-ups. Startup marks running planning invocations as interrupted while preserving planning that has not started; interrupted execution remains `OutcomeUnknown` and is never replayed automatically. Input retries use the inbound-event queue as well.
 
 Reusable behavior belongs in services. Notifications are reserved for independent post-completion reactions that do not form part of the operation's required control flow. Work item facts (see *Work item events*) are published this way, and features such as push notifications react to them in their own handlers.
 
@@ -49,7 +51,7 @@ stateDiagram-v2
     AwaitingApproval --> Approved: approve exact plan + work item revision
     AwaitingApproval --> Planning: reject with feedback
     AwaitingApproval --> Planning: new context
-    Approved --> Executing: approval use case calls execution service
+    Approved --> Executing: background worker validates current approval
     Approved --> NeedsAttention: pre-execution validation failed
     Executing --> Completed: confirmed success
     Executing --> OutcomeUnknown: interrupted / uncertain outcome
@@ -191,7 +193,7 @@ Ordinary Todoist comments become work item context and invalidate the current pl
 
 The work item is the consistency boundary. It implements Marten numeric revisioning, so concurrent updates fail instead of silently replacing nested context or plan reviews. Each work item transition—including its comment, plan review, discard metadata, or plan—is persisted as one document update. Intake classification uses one ambient Marten transaction when it must update both an inbound event and a work item. Agent invocations remain separate because they are large operational audit records whose running/final states straddle an external call.
 
-V1 assumes a single user and a single web process. It intentionally has no durable workflow queue: an external use case coordinates classification, planning, or execution services to completion in the same request. The in-process email poller triggers that same external email-processing use case. If durable background delivery or broader crash recovery becomes necessary later, it can be added around those services without changing the external use-case boundary or moving workflow rules into persistence.
+V1 assumes a single user and a single web process. In-process queues wake background workers; persisted input and work-item states provide recovery for accepted work if a wake-up is lost. Workers own their DI scopes and shutdown tokens. Execution uncertainty still requires reconciliation rather than automatic replay. The email poller triggers the same email-processing use case as manual capture.
 
 ## Code organization
 

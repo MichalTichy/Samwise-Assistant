@@ -12,7 +12,7 @@ internal interface IInboundEventProcessingService
 
 internal sealed class InboundEventProcessingService(
     IInboundEventClassificationService classificationService,
-    IWorkItemPlanningService planningService,
+    IWorkItemProcessingQueue processingQueue,
     IRepository<InboundEvent>? inputs = null) : IInboundEventProcessingService
 {
     public async Task ProcessAsync(string inboundEventId, CancellationToken cancellationToken)
@@ -28,7 +28,7 @@ internal sealed class InboundEventProcessingService(
         if (inputs is not null && await inputs.GetByIdAsync(inboundEventId, cancellationToken) is ScheduledTaskInboundEvent scheduled)
         {
             if (scheduled.Status != InboundEventStatus.Pending) return;
-            await planningService.PlanAsync(scheduled.WorkItemId, cancellationToken);
+            processingQueue.Enqueue(scheduled.WorkItemId);
             scheduled.Status = InboundEventStatus.Processed;
             scheduled.HandledAt = DateTimeOffset.UtcNow;
             scheduled.Explanation = "Internal task submitted to planning.";
@@ -38,7 +38,7 @@ internal sealed class InboundEventProcessingService(
         var workItemIds = await classificationService.ClassifyAsync(inboundEventId, cancellationToken);
         foreach (var workItemId in workItemIds.Distinct(StringComparer.Ordinal))
         {
-            await planningService.PlanAsync(workItemId, cancellationToken);
+            processingQueue.Enqueue(workItemId);
         }
     }
 }

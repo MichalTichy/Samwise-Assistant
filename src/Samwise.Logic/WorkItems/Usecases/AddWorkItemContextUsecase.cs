@@ -11,7 +11,7 @@ public sealed record AddWorkItemContextUsecase(string WorkItemId, string Text) :
 
 internal sealed class AddWorkItemContextUsecaseHandler(
     IRepository<DomainWorkItem> workItemRepository,
-    IWorkItemPlanningService planningService,
+    IWorkItemProcessingQueue processingQueue,
     IWorkItemEventPublisher eventPublisher,
     TimeProvider timeProvider) : IRequestHandler<AddWorkItemContextUsecase>
 {
@@ -21,6 +21,6 @@ internal sealed class AddWorkItemContextUsecaseHandler(
         workItem.AddContext(request.Text, timeProvider.GetUtcNow());
         await workItemRepository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        processingQueue.Enqueue(workItem.Id);
     }
 }

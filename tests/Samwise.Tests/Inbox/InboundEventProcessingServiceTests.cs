@@ -6,10 +6,10 @@ namespace Samwise.Tests.Inbox;
 public sealed class InboundEventProcessingServiceTests
 {
     [Fact]
-    public async Task PlansTheActionableWorkItemReturnedByClassification()
+    public async Task QueuesTheActionableWorkItemReturnedByClassification()
     {
         var classification = new StubClassificationService(["work-item-1", "work-item-2"]);
-        var planning = new StubPlanningService();
+        var planning = new StubProcessingQueue();
         var service = new InboundEventProcessingService(classification, planning);
 
         await service.ProcessAsync("event-1", CancellationToken.None);
@@ -22,7 +22,7 @@ public sealed class InboundEventProcessingServiceTests
     public async Task StopsAfterClassificationWhenNoWorkItemIsActionable()
     {
         var classification = new StubClassificationService([]);
-        var planning = new StubPlanningService();
+        var planning = new StubProcessingQueue();
         var service = new InboundEventProcessingService(classification, planning);
 
         await service.ProcessAsync("event-1", CancellationToken.None);
@@ -42,14 +42,14 @@ public sealed class InboundEventProcessingServiceTests
         }
     }
 
-    private sealed class StubPlanningService : IWorkItemPlanningService
+    private sealed class StubProcessingQueue : IWorkItemProcessingQueue
     {
         public List<string> WorkItemIds { get; } = [];
 
-        public Task PlanAsync(string workItemId, CancellationToken cancellationToken)
+        public void Enqueue(string workItemId)
         {
             WorkItemIds.Add(workItemId);
-            return Task.CompletedTask;
         }
+        public ValueTask<string> DequeueAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

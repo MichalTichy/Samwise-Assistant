@@ -396,7 +396,7 @@ public sealed class TodoistSynchronizationTests
         var task = Assert.Single(await scope.Repo<AgentTask>().ListAsync());
         Assert.Equal(item.Id, Assert.Single(task.WorkItemIds)); Assert.Null(task.NextRunAt);
         Assert.Equal(task.Id, (await scope.Repo<WorkItem>().GetRequiredByIdAsync(item.Id)).AgentTaskId);
-        var processor = new Samwise.Logic.Inbox.Services.InboundEventProcessingService(new RejectIntake(), new RejectPlanning(), scope.Repo<InboundEvent>());
+        var processor = new Samwise.Logic.Inbox.Services.InboundEventProcessingService(new RejectIntake(), new RejectQueue(), scope.Repo<InboundEvent>());
         await processor.ProcessAsync(input.Id, default);
         Assert.Equal(InboundEventStatus.Processed, (await scope.Repo<InboundEvent>().GetRequiredByIdAsync(input.Id)).Status);
         Assert.Single(await scope.Repo<WorkItem>().ListAsync());
@@ -448,6 +448,9 @@ public sealed class TodoistSynchronizationTests
     }
     private sealed class RejectIntake : Samwise.Logic.Inbox.Services.IInboundEventClassificationService
     { public Task<IReadOnlyList<string>> ClassifyAsync(string id, CancellationToken ct) => throw new InvalidOperationException("Legacy Todoist must not create Intake work"); }
-    private sealed class RejectPlanning : IWorkItemPlanningService
-    { public Task PlanAsync(string id, CancellationToken ct) => throw new InvalidOperationException("Legacy Todoist must not replay plans"); }
+    private sealed class RejectQueue : IWorkItemProcessingQueue
+    {
+        public void Enqueue(string id) => throw new InvalidOperationException("Legacy Todoist must not replay plans");
+        public ValueTask<string> DequeueAsync(CancellationToken ct) => throw new NotSupportedException();
+    }
 }

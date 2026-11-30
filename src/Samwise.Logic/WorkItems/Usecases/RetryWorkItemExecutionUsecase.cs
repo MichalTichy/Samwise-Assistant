@@ -9,7 +9,7 @@ public sealed record RetryWorkItemExecutionUsecase(string WorkItemId) : IRequest
 
 internal sealed class RetryWorkItemExecutionUsecaseHandler(
     IRepository<DomainWorkItem> repository,
-    IWorkItemExecutionService executionService,
+    IWorkItemProcessingQueue processingQueue,
     IWorkItemEventPublisher eventPublisher,
     TimeProvider timeProvider) : IRequestHandler<RetryWorkItemExecutionUsecase>
 {
@@ -19,12 +19,8 @@ internal sealed class RetryWorkItemExecutionUsecaseHandler(
     {
         var workItem = await repository.GetRequiredByIdAsync(request.WorkItemId, cancellationToken);
         workItem.PrepareExecutionRetry(timeProvider.GetUtcNow());
-        var plan = workItem.FindCurrentPlan()
-            ?? throw new InvalidOperationException("The approved plan for this execution could not be found.");
         await repository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await executionService.ExecuteAsync(
-            new WorkItemExecutionRequest(workItem.Id, plan.Id, workItem.Revision),
-            cancellationToken);
+        processingQueue.Enqueue(workItem.Id);
     }
 }

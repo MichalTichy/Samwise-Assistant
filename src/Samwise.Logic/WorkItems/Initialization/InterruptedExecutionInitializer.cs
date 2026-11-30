@@ -22,6 +22,8 @@ public sealed class InterruptedExecutionInitializer(IRepository<WorkItem> workIt
         foreach (var item in await workItems.ListAsync(new PlanningWorkItemsSpecification()))
         {
             var running = await invocations.ListAsync(new RunningPlanningInvocationsSpecification(item.Id));
+            // No invocation means this may be accepted work still waiting in the queue.
+            if (running.Count == 0) continue;
             item.MarkPlanningFailed(clock.GetUtcNow(), TaskErrors.InterruptedPlanning);
             foreach (var invocation in running)
             {

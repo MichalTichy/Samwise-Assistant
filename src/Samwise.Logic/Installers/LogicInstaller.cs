@@ -20,6 +20,8 @@ public sealed class LogicInstaller : IInstaller
         services.AddScoped<IInboundEventProcessingService, InboundEventProcessingService>();
         services.AddSingleton<IInboundEventProcessingQueue, InboundEventProcessingQueue>();
         services.AddScoped<IInboundEventCaptureService, InboundEventCaptureService>();
+        services.AddSingleton<IWorkItemProcessingQueue, WorkItemProcessingQueue>();
+        services.AddScoped<IWorkItemProcessingService, WorkItemProcessingService>();
         services.AddScoped<IWorkItemPlanningService, WorkItemPlanningService>();
         services.AddScoped<IWorkItemAutomaticApprovalService, WorkItemAutomaticApprovalService>();
         services.AddScoped<IWorkItemExecutionService, WorkItemExecutionService>();

@@ -11,7 +11,7 @@ namespace Samwise.Logic.Notifications;
 internal sealed class WorkItemPushNotificationHandler(
     IReadOnlyRepository<NotificationSettings> settingsRepository,
     IPushNotificationService pushService) :
-    INotificationHandler<PlanProposed>,
+    INotificationHandler<PlanRequiresHumanReview>,
     INotificationHandler<PlanningQuestionAsked>,
     INotificationHandler<PlanningFailed>,
     INotificationHandler<ExecutionFailed>,
@@ -20,8 +20,8 @@ internal sealed class WorkItemPushNotificationHandler(
 {
     private const int MaximumBodyLength = 180;
 
-    public Task Handle(PlanProposed notification, CancellationToken cancellationToken) =>
-        SendAsync(notification, settings => settings.NotifyPlanAwaitingApproval, "Plan ready for approval", null, true, cancellationToken);
+    public Task Handle(PlanRequiresHumanReview notification, CancellationToken cancellationToken) =>
+        SendAsync(notification, settings => settings.NotifyPlanAwaitingApproval, "Plan ready for approval", notification.Reason, true, cancellationToken);
 
     public Task Handle(PlanningQuestionAsked notification, CancellationToken cancellationToken) =>
         SendAsync(notification, settings => settings.NotifyQuestionAsked, "Samwise has a question", notification.Prompt, true, cancellationToken);

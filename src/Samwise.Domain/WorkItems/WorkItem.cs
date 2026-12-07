@@ -155,6 +155,11 @@ public sealed class WorkItem : IItemWithId, IRevisioned
         {
             Approve(planId, workItemRevision, assessment.AssessedAt, AutomaticApprovalSource);
         }
+        else
+        {
+            Record(new PlanRequiresHumanReview(Id, Title, assessment.AssessedAt,
+                planId, plan.PlanNumber, assessment.Reason));
+        }
     }
 
     public void Reject(

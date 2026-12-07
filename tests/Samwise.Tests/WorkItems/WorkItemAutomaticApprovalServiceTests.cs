@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Samwise.Domain.Agents;
 using Samwise.Domain.WorkItems;
+using Samwise.Domain.WorkItems.Events;
 using Samwise.Logic.Agents;
 using Samwise.Logic.Agents.Services;
 using Samwise.Logic.Prompts.Services;
@@ -31,8 +32,9 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         var plan = workItem.FindCurrentPlan()!;
         var runtime = new StubRuntime(agentApproves);
         var executor = new RecordingExecutionService();
+        var publisher = new StubEventPublisher();
         var service = CreateService(workItem, runtime, executor,
-            includeRestrictedTool: true, approvalHasTools: approvalHasTools);
+            includeRestrictedTool: true, approvalHasTools: approvalHasTools, publisher: publisher);
 
         await service.AssessAsync(workItem.Id, plan.Id, workItem.Revision, CancellationToken.None);
 
@@ -40,6 +42,7 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         Assert.Equal(expectExecution ? WorkItemStatus.Approved : WorkItemStatus.AwaitingApproval, workItem.Status);
         Assert.Equal(expectExecution, plan.AutomaticApproval?.Approved);
         Assert.Equal(eligible, runtime.Called);
+        Assert.Equal(expectExecution ? 0 : 1, publisher.Events.OfType<PlanRequiresHumanReview>().Count());
         if (expectExecution)
         {
             Assert.Equal(DomainWorkItem.AutomaticApprovalSource, plan.Review?.Source);
@@ -61,8 +64,9 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         var plan = workItem.FindCurrentPlan()!;
         var runtime = new StubRuntime(approve: true);
         var executor = new RecordingExecutionService();
+        var publisher = new StubEventPublisher();
         var service = CreateService(workItem, runtime, executor,
-            includeRestrictedTool: false, approvalHasTools: approvalHasTools);
+            includeRestrictedTool: false, approvalHasTools: approvalHasTools, publisher: publisher);
 
         await service.AssessAsync(workItem.Id, plan.Id, workItem.Revision, CancellationToken.None);
 
@@ -70,6 +74,8 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         Assert.Contains(ToolId, plan.AutomaticApproval?.Reason);
         Assert.False(runtime.Called);
         Assert.Null(executor.Request);
+        Assert.Equal(plan.AutomaticApproval?.Reason,
+            Assert.Single(publisher.Events.OfType<PlanRequiresHumanReview>()).Reason);
     }
 
     [Theory]
@@ -123,6 +129,29 @@ public sealed class WorkItemAutomaticApprovalServiceTests
     }
 
     [Fact]
+    public async Task AssessmentFailureRequestsHumanReviewOnlyOnce()
+    {
+        var workItem = CreateWorkItem(eligible: true);
+        var plan = workItem.FindCurrentPlan()!;
+        var runtime = new StubRuntime(approve: true,
+            beforeDecision: () => throw new InvalidOperationException("Assessment unavailable."));
+        var executor = new RecordingExecutionService();
+        var publisher = new StubEventPublisher();
+        var service = CreateService(workItem, runtime, executor, includeRestrictedTool: true, publisher: publisher);
+
+        await service.AssessAsync(workItem.Id, plan.Id, workItem.Revision, CancellationToken.None);
+        await service.AssessAsync(workItem.Id, plan.Id, workItem.Revision, CancellationToken.None);
+
+        var review = Assert.Single(publisher.Events.OfType<PlanRequiresHumanReview>());
+        Assert.Equal(plan.Id, review.PlanId);
+        Assert.Equal(plan.PlanNumber, review.PlanNumber);
+        Assert.Equal(workItem.Id, review.WorkItemId);
+        Assert.Equal("Automatic approval could not be completed. Review the plan yourself.", review.Reason);
+        Assert.Equal(WorkItemStatus.AwaitingApproval, workItem.Status);
+        Assert.Null(executor.Request);
+    }
+
+    [Fact]
     public async Task NewContextDuringAssessmentPreventsExecutionOfTheSupersededPlan()
     {
         var workItem = CreateWorkItem(eligible: true);
@@ -131,8 +160,9 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         var runtime = new StubRuntime(approve: true,
             beforeDecision: () => workItem.AddContext("I already handled this in Teams.", Now.AddMinutes(1)));
         var executor = new RecordingExecutionService();
+        var publisher = new StubEventPublisher();
         var service = CreateService(workItem, runtime, executor,
-            includeRestrictedTool: true, approvalHasTools: true);
+            includeRestrictedTool: true, approvalHasTools: true, publisher: publisher);
 
         await service.AssessAsync(workItem.Id, plan.Id, revision, CancellationToken.None);
 
@@ -143,6 +173,7 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         Assert.Null(plan.AutomaticApproval);
         Assert.Null(plan.Review);
         Assert.Null(executor.Request);
+        Assert.Empty(publisher.Events.OfType<PlanRequiresHumanReview>());
     }
 
     private static DomainWorkItem CreateWorkItem(bool eligible)
@@ -187,7 +218,8 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         bool includeRestrictedTool,
         bool approvalHasTools = false,
         ToolCapability? restrictedTool = null,
-        string restrictedSchema = Schema)
+        string restrictedSchema = Schema,
+        StubEventPublisher? publisher = null)
     {
         var restricted = new ToolCatalogSnapshot("restricted-v1", "{}", includeRestrictedTool
             ? [new ToolServerCapability("todoist", "Todoist", "1", false, null, null, null,
@@ -198,7 +230,7 @@ public sealed class WorkItemAutomaticApprovalServiceTests
             new StubToolCatalog(restricted, approvalHasTools),
             new StubPromptBuilder(restricted),
             new StubInvocationService(), executor,
-            new StubEventPublisher(),
+            publisher ?? new StubEventPublisher(),
             new FixedTimeProvider(),
             NullLogger<WorkItemAutomaticApprovalService>.Instance);
     }
@@ -264,7 +296,7 @@ public sealed class WorkItemAutomaticApprovalServiceTests
         public Task CompleteAsync(string agentInvocationId, AgentReceipt receipt, CancellationToken cancellationToken) =>
             Task.CompletedTask;
         public Task FailAsync(string agentInvocationId, AgentInvocationStatus status,
-            string error, CancellationToken cancellationToken) => throw new InvalidOperationException(error);
+            string error, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class RecordingExecutionService : IWorkItemExecutionService
@@ -279,9 +311,11 @@ public sealed class WorkItemAutomaticApprovalServiceTests
 
     private sealed class StubEventPublisher : IWorkItemEventPublisher
     {
+        public List<WorkItemEvent> Events { get; } = [];
+
         public Task PublishAsync(DomainWorkItem workItem)
         {
-            workItem.DequeueEvents();
+            Events.AddRange(workItem.DequeueEvents());
             return Task.CompletedTask;
         }
     }

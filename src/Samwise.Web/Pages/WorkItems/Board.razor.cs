@@ -14,6 +14,7 @@ namespace Samwise.Web.Pages.WorkItems;
 public partial class Board : AppComponentBase
 {
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(10);
+    private const int CompletedPageSize = 50;
 
     private static readonly BoardColumn[] Columns =
     [
@@ -28,6 +29,8 @@ public partial class Board : AppComponentBase
     private static readonly string[] PreferredMobileColumns = ["approval", "input"];
 
     private IReadOnlyList<WorkItemCard> workItems = [];
+    private int completedCardLimit = CompletedPageSize;
+    private bool hasMoreCompleted;
     private WorkItemCard? workItemToDiscard;
     private string discardReason = string.Empty;
     private string? discardError;
@@ -80,7 +83,20 @@ public partial class Board : AppComponentBase
         }
     }
 
-    private Task LoadAsync() => ExecuteLoadAsync(ReadCardsAsync, cards => workItems = cards);
+    private Task LoadAsync() => LoadCardsAsync(completedCardLimit);
+
+    private Task LoadMoreCompletedAsync() => IsLoading || discarding
+        ? Task.CompletedTask
+        : LoadCardsAsync(completedCardLimit + CompletedPageSize);
+
+    private Task LoadCardsAsync(int completedLimit) => ExecuteLoadAsync(
+        token => ReadCardsAsync(completedLimit, token),
+        result =>
+        {
+            workItems = result.Cards;
+            hasMoreCompleted = result.HasMoreCompleted;
+            completedCardLimit = completedLimit;
+        });
 
     private async Task RefreshCardsAsync(CancellationToken token)
     {
@@ -90,19 +106,25 @@ public partial class Board : AppComponentBase
         }
 
         var displayed = workItems;
-        var cards = await ReadCardsAsync(token);
+        var result = await ReadCardsAsync(completedCardLimit, token);
         if (!token.IsCancellationRequested && !IsLoading && !discarding && ReferenceEquals(displayed, workItems) &&
-            !workItems.SequenceEqual(cards))
+            (!workItems.SequenceEqual(result.Cards) || hasMoreCompleted != result.HasMoreCompleted))
         {
-            workItems = cards;
+            workItems = result.Cards;
+            hasMoreCompleted = result.HasMoreCompleted;
             StateHasChanged();
         }
     }
 
-    private async Task<IReadOnlyList<WorkItemCard>> ReadCardsAsync(CancellationToken token)
+    private async Task<(IReadOnlyList<WorkItemCard> Cards, bool HasMoreCompleted)> ReadCardsAsync(
+        int completedLimit, CancellationToken token)
     {
-        var documents = await WorkItemRepository.ListAsync(new BoardWorkItemsSpecification(), token);
-        return documents.Select(workItem =>
+        // One extra completed item tells us whether another page exists without counting the entire history.
+        var documents = await WorkItemRepository.ListAsync(new BoardWorkItemsSpecification(completedLimit + 1), token);
+        var completed = documents.Where(item => item.Status == WorkItemStatus.Completed).ToList();
+        var visible = documents.Where(item => item.Status != WorkItemStatus.Completed)
+            .Concat(completed.Take(completedLimit));
+        var cards = visible.Select(workItem =>
         {
             var plan = workItem.FindCurrentPlan();
             return new WorkItemCard(
@@ -116,6 +138,7 @@ public partial class Board : AppComponentBase
                 workItem.PendingPlanningQuestion?.Prompt,
                 workItem.WasAutomaticallyExecuted());
         }).ToList();
+        return (cards, completed.Count > completedLimit);
     }
 
     private void OpenDiscardDialog(WorkItemCard workItem)

@@ -7,16 +7,27 @@ using WorkItemStatus = Samwise.Domain.WorkItems.WorkItemStatus;
 
 namespace Samwise.Web.Pages.WorkItems;
 
-public sealed class BoardWorkItemsSpecification : IListSpecification<DomainWorkItem>
+public sealed class BoardWorkItemsSpecification(int completedLimit = 50) : IListSpecification<DomainWorkItem>
 {
     public async Task<IReadOnlyList<DomainWorkItem>> ApplyAsync(
         IQueryable<DomainWorkItem> queryable,
         CancellationToken cancellationToken = default)
     {
-        queryable = queryable.Where(workItem => workItem.Status != WorkItemStatus.Discarded);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(completedLimit);
 
-        return await queryable
+        var active = await queryable
+            .Where(workItem => workItem.Status != WorkItemStatus.Discarded && workItem.Status != WorkItemStatus.Completed)
             .OrderByDescending(workItem => workItem.UpdatedAt)
+            .ThenBy(workItem => workItem.Id)
             .ToListAsync(cancellationToken);
+
+        var completed = await queryable
+            .Where(workItem => workItem.Status == WorkItemStatus.Completed)
+            .OrderByDescending(workItem => workItem.UpdatedAt)
+            .ThenBy(workItem => workItem.Id)
+            .Take(completedLimit)
+            .ToListAsync(cancellationToken);
+
+        return active.Concat(completed).ToList();
     }
 }

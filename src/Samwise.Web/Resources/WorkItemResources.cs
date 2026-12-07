@@ -20,4 +20,8 @@ internal static class WorkItemResources
     public static string Discarding => Manager.GetString(nameof(Discarding), CultureInfo.CurrentUICulture)!;
 
     public static string Cancel => Manager.GetString(nameof(Cancel), CultureInfo.CurrentUICulture)!;
+
+    public static string LoadMore => Manager.GetString(nameof(LoadMore), CultureInfo.CurrentUICulture)!;
+
+    public static string Loading => Manager.GetString(nameof(Loading), CultureInfo.CurrentUICulture)!;
 }

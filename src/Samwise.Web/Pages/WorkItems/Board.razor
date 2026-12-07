@@ -13,6 +13,10 @@
 }
 
 <div class="board-page">
+@if (LoadError is not null)
+{
+    <div class="inline-alert" role="alert">@LoadError</div>
+}
 <div class="page-heading-row">
     <div>
         <span class="page-kicker">Work items</span>
@@ -102,6 +106,10 @@ else
                     @if (cards.Count == 0)
                     {
                         <div class="empty-column">No work items here</div>
+                    }
+                    @if (column.Key == "done" && hasMoreCompleted)
+                    {
+                        <ActionButton Variant="@Variant.Flat" OnClick="LoadMoreCompletedAsync" Disabled="@(IsActionRunning || IsLoading || discarding)">@(IsLoading ? WorkItemResources.Loading : WorkItemResources.LoadMore)</ActionButton>
                     }
                 </div>
             </section>

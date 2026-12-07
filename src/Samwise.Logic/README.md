@@ -49,6 +49,7 @@ The fixed Intake, Planning, Execution, AutomaticApproval, and AutoApprovedExecut
 - `AgentPromptBuilder` is the only component that renders runtime prompts. Workflow services pass identifiers rather than placeholder values; the builder retrieves each stage's data, uses catalogue constants for its value maps, and returns the rendered prompt, run configuration, and exact catalogs or playbooks required for validation and snapshots.
 - `PromptRenderer` validates templates against the catalogue and performs the final token replacement. `AgentWorkflowSupport` contains plan validation and snapshot helpers only.
 - `SendDailyAutoExecutionSummaryUsecase` reads completed, automatically approved executions through a date-bounded specification and sends one push recap for a Prague calendar day. A persisted digest marker avoids repeating the notification after restarts. Individual auto-approved completions skip the ordinary completion push.
+- Review pushes listen to `PlanRequiresHumanReview`, emitted after automatic assessment declines, is unavailable, or finds the plan ineligible. `PlanProposed` does not send a push while automatic assessment is pending; automatically approved plans remain silent unless execution needs attention.
 
 ## Architectural rules
 

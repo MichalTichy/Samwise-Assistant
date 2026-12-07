@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Samwise.Domain.Notifications;
+using Samwise.Domain.WorkItems;
 using Samwise.Domain.WorkItems.Events;
 using Samwise.Logic.Notifications;
 using Samwise.Logic.Notifications.Services;
@@ -17,17 +19,54 @@ public sealed class NotificationTests
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 21, 12, 0, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReviewPushWaitsForAssessmentAndOnlyNotifiesForHumanReview(bool automaticallyApproved)
+    {
+        var push = new RecordingPushService();
+        using var services = new ServiceCollection()
+            .AddMediatR(options => options.RegisterServicesFromAssembly(typeof(WorkItemPushNotificationHandler).Assembly))
+            .AddSingleton<IReadOnlyRepository<NotificationSettings>>(
+                new MemoryRepository<NotificationSettings>([new NotificationSettings()]))
+            .AddSingleton<IPushNotificationService>(push)
+            .BuildServiceProvider();
+        var publisher = new WorkItemEventPublisher(services.GetRequiredService<IPublisher>(),
+            NullLogger<WorkItemEventPublisher>.Instance);
+        var workItem = DomainWorkItem.CreateFromInbound("Send Rosie the offer", null, Now);
+        var plan = new WorkItemPlan
+        {
+            Id = "plan-1", WorkItemId = workItem.Id, WorkItemRevision = workItem.Revision,
+            PlanNumber = workItem.ReservePlanNumber(Now)
+        };
+        workItem.ApplyPlan(plan, Now);
+
+        await publisher.PublishAsync(workItem);
+
+        Assert.Empty(push.Sent);
+        workItem.RecordAutomaticApprovalAssessment(plan.Id, workItem.Revision, new AutomaticApprovalAssessment
+        {
+            Approved = automaticallyApproved, Reason = "Assessment reason", AssessedAt = Now,
+            InvocationId = "approval-1", ExecutionCatalogVersion = "restricted-v1"
+        });
+        await publisher.PublishAsync(workItem);
+        await publisher.PublishAsync(workItem);
+
+        Assert.Equal(automaticallyApproved ? 0 : 1, push.Sent.Count);
+    }
+
     [Fact]
-    public async Task ProposedPlanIsSentToEveryDeviceAsAWorkItemLink()
+    public async Task PlanRequiringHumanReviewIsSentToEveryDeviceAsAWorkItemLink()
     {
         var push = new RecordingPushService();
         var handler = CreateHandler(new NotificationSettings(), push);
 
-        await handler.Handle(new PlanProposed("wi-1", "Send Rosie the offer", Now, "plan-1", 1), CancellationToken.None);
+        await handler.Handle(new PlanRequiresHumanReview("wi-1", "Send Rosie the offer", Now,
+            "plan-1", 1, "The user must confirm the details."), CancellationToken.None);
 
         var message = Assert.Single(push.Sent);
         Assert.Equal("Plan ready for approval", message.Title);
-        Assert.Equal("Send Rosie the offer", message.Body);
+        Assert.Equal("Send Rosie the offer: The user must confirm the details.", message.Body);
         Assert.Equal("/work-items/wi-1", message.Url);
         Assert.Equal("workitem-wi-1", message.Tag);
         Assert.True(message.Urgent);
@@ -37,8 +76,12 @@ public sealed class NotificationTests
     public async Task DisabledFactsAreNotSent()
     {
         var push = new RecordingPushService();
-        var handler = CreateHandler(new NotificationSettings { NotifyNeedsAttention = false, NotifyCompleted = false }, push);
+        var handler = CreateHandler(new NotificationSettings
+        {
+            NotifyNeedsAttention = false, NotifyCompleted = false, NotifyPlanAwaitingApproval = false
+        }, push);
 
+        await handler.Handle(new PlanRequiresHumanReview("wi-1", "Title", Now, "plan-1", 1, "Review needed."), CancellationToken.None);
         await handler.Handle(new ExecutionCompleted("wi-1", "Title", Now, "Done"), CancellationToken.None);
         await handler.Handle(new ExecutionOutcomeUnknown("wi-1", "Title", Now, "Lost response"), CancellationToken.None);
         await handler.Handle(new PlanningFailed("wi-1", "Title", Now, null), CancellationToken.None);

@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.Extensions.Hosting;
 using Samwise.Domain.WorkItems;
 using Samwise.Logic.WorkItems.Services;
 using Shared.Infrastructure.Persistence.Repositories;
@@ -13,7 +14,8 @@ internal sealed class ApproveWorkItemPlanUsecaseHandler(
     IRepository<DomainWorkItem> workItemRepository,
     IWorkItemExecutionService executionService,
     IWorkItemEventPublisher eventPublisher,
-    TimeProvider timeProvider) : IRequestHandler<ApproveWorkItemPlanUsecase>
+    TimeProvider timeProvider,
+    IHostApplicationLifetime applicationLifetime) : IRequestHandler<ApproveWorkItemPlanUsecase>
 {
     public async Task Handle(ApproveWorkItemPlanUsecase request, CancellationToken cancellationToken)
     {
@@ -26,6 +28,7 @@ internal sealed class ApproveWorkItemPlanUsecaseHandler(
                 workItem.Id,
                 request.PlanId,
                 request.WorkItemRevision),
-            cancellationToken);
+            // Approval is persisted. Leaving the page must not cancel the accepted execution.
+            applicationLifetime.ApplicationStopping);
     }
 }

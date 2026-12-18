@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.Extensions.Hosting;
 using Samwise.Logic.WorkItems.Services;
 using Shared.Infrastructure.Persistence.Repositories;
 using DomainWorkItem = Samwise.Domain.WorkItems.WorkItem;
@@ -11,7 +12,8 @@ internal sealed class RetryWorkItemExecutionUsecaseHandler(
     IRepository<DomainWorkItem> repository,
     IWorkItemExecutionService executionService,
     IWorkItemEventPublisher eventPublisher,
-    TimeProvider timeProvider) : IRequestHandler<RetryWorkItemExecutionUsecase>
+    TimeProvider timeProvider,
+    IHostApplicationLifetime applicationLifetime) : IRequestHandler<RetryWorkItemExecutionUsecase>
 {
     public async Task Handle(
         RetryWorkItemExecutionUsecase request,
@@ -25,6 +27,7 @@ internal sealed class RetryWorkItemExecutionUsecaseHandler(
         await eventPublisher.PublishAsync(workItem);
         await executionService.ExecuteAsync(
             new WorkItemExecutionRequest(workItem.Id, plan.Id, workItem.Revision),
-            cancellationToken);
+            // The retry is persisted. Only host shutdown may cancel the accepted execution.
+            applicationLifetime.ApplicationStopping);
     }
 }

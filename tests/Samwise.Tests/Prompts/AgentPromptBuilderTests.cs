@@ -1,9 +1,12 @@
+using System.Text.Json;
 using Samwise.Domain.Agents;
 using Samwise.Domain.Inbox;
 using Samwise.Domain.Playbooks;
 using Samwise.Domain.WorkItems;
 using Samwise.Logic.Agents;
 using Samwise.Inputs.Manual.Events;
+using Samwise.Inputs.Email;
+using Samwise.Inputs.Email.Events;
 using Samwise.Logic.Prompts;
 using Samwise.Logic.Prompts.Initialization;
 using Samwise.Logic.Prompts.Services;
@@ -190,6 +193,106 @@ public sealed class AgentPromptBuilderTests
         Assert.Equal("review-model", prompt.Configuration.Model);
         Assert.Equal("restricted-model", prompt.ExecutionConfiguration.Model);
         Assert.Contains("cannot edit the plan", prompt.Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AutomaticApprovalKeepsEmailIdentityAndAttachmentInventoryOutsideAbbreviatedText(
+        bool sent, bool hasAttachment)
+    {
+        const string messageId = "recorded-message@example.com";
+        var attachments = hasAttachment
+            ? new[] { new EmailAttachmentSummary("invoice.pdf", "application/pdf", 512) }
+            : Array.Empty<EmailAttachmentSummary>();
+        InboundEvent source = sent
+            ? new SentEmailInboundEvent
+            {
+                Id = "email-event", EmailAccountId = "samwise-internal-id",
+                AccountName = "Personal", AccountEmailAddress = "sam@example.com",
+                Mailbox = "Sent Items", UidValidity = 42, Uid = 173,
+                MessageId = messageId, SentAt = Now,
+                BodyText = new string('x', 6_000), Attachments = attachments
+            }
+            : new EmailInboundEvent
+            {
+                Id = "email-event", EmailAccountId = "samwise-internal-id",
+                AccountName = "Personal", AccountEmailAddress = "sam@example.com",
+                Mailbox = "INBOX", UidValidity = 42, Uid = 173,
+                MessageId = messageId, SentAt = Now,
+                BodyText = new string('x', 6_000), Attachments = attachments
+            };
+        var workItem = DomainWorkItem.CreateFromInbound("File the receipt.", "Receipt", Now,
+            new WorkItemSourceReference
+            {
+                InboundEventId = source.Id, Source = source.Source,
+                ExternalId = source.ExternalId, AddedAt = Now
+            });
+        var plan = new WorkItemPlan
+        {
+            Id = "plan-evidence", WorkItemId = workItem.Id,
+            WorkItemRevision = workItem.Revision, PlanNumber = 1,
+            Summary = "File the receipt without overwriting."
+        };
+        workItem.ApplyPlan(plan, Now);
+        var configuration = DefaultAgentConfiguration.Create(Now);
+        configuration.AutomaticApproval.Prompt = "{{relevant_inputs}}";
+        var builder = CreateBuilder(configuration, new RecordingToolCatalog(), [source], [workItem], []);
+
+        var prompt = await builder.BuildAutomaticApprovalAsync(
+            workItem.Id, workItem.Revision, plan.Id, CancellationToken.None);
+
+        var contractStart = prompt.Text.IndexOf("Mandatory automatic approval contract:", StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(prompt.Text[..contractStart].Trim());
+        var evidence = Assert.Single(json.RootElement.EnumerateArray());
+        var metadata = evidence.GetProperty("source_metadata");
+        Assert.Equal(source.ExternalId, evidence.GetProperty("external_id").GetString());
+        Assert.True(evidence.GetProperty("text_is_abbreviated").GetBoolean());
+        Assert.True(evidence.GetProperty("text").GetString()!.Length <= 1_500);
+        Assert.Equal(messageId, metadata.GetProperty("message_id").GetString());
+        Assert.Equal("samwise-internal-id", metadata.GetProperty("internal_account_id").GetString());
+        Assert.Equal("sam@example.com", metadata.GetProperty("account_address").GetString());
+        Assert.Equal(sent ? "Sent Items" : "INBOX", metadata.GetProperty("mailbox").GetString());
+        Assert.Equal(42u, metadata.GetProperty("uid_validity").GetUInt32());
+        Assert.Equal(173u, metadata.GetProperty("uid").GetUInt32());
+        var inventory = metadata.GetProperty("attachments");
+        Assert.Equal(hasAttachment ? 1 : 0, inventory.GetArrayLength());
+        if (hasAttachment)
+        {
+            var attachment = Assert.Single(inventory.EnumerateArray());
+            Assert.Equal("invoice.pdf", attachment.GetProperty("file_name").GetString());
+            Assert.Equal("application/pdf", attachment.GetProperty("content_type").GetString());
+            Assert.Equal(512, attachment.GetProperty("captured_size").GetInt64());
+        }
+        Assert.Contains("bounded read-before-write revalidation", prompt.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AutomaticApprovalDoesNotInventMetadataForOtherSources()
+    {
+        var source = new ManualInboundEvent { Id = "manual-source", Input = "File the invoice." };
+        var workItem = DomainWorkItem.CreateFromInbound("File the invoice.", "Invoice", Now,
+            new WorkItemSourceReference { InboundEventId = source.Id, AddedAt = Now });
+        var plan = new WorkItemPlan
+        {
+            Id = "plan-no-metadata", WorkItemId = workItem.Id,
+            WorkItemRevision = workItem.Revision, PlanNumber = 1
+        };
+        workItem.ApplyPlan(plan, Now);
+        var configuration = DefaultAgentConfiguration.Create(Now);
+        configuration.AutomaticApproval.Prompt = "{{relevant_inputs}}";
+        var builder = CreateBuilder(configuration, new RecordingToolCatalog(), [source], [workItem], []);
+
+        var prompt = await builder.BuildAutomaticApprovalAsync(
+            workItem.Id, workItem.Revision, plan.Id, CancellationToken.None);
+
+        var contractStart = prompt.Text.IndexOf("Mandatory automatic approval contract:", StringComparison.Ordinal);
+        using var json = JsonDocument.Parse(prompt.Text[..contractStart].Trim());
+        var evidence = Assert.Single(json.RootElement.EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, evidence.GetProperty("source_metadata").ValueKind);
+        Assert.False(evidence.GetProperty("text_is_abbreviated").GetBoolean());
     }
 
     [Fact]

@@ -48,7 +48,7 @@ RUN dotnet publish src/Samwise.Web/Samwise.Web.csproj \
     /p:UseAppHost=false \
     && test -f /app/publish/wwwroot/_framework/blazor.web.js
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.9-noble AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble AS runtime
 WORKDIR /app
 
 RUN apt-get update \

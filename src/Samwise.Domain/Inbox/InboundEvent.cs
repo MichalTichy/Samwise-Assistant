@@ -23,6 +23,9 @@ public abstract class InboundEvent : IItemWithId
 
     public abstract string GetIntakeText();
 
+    /// <summary>Source-owned captured metadata, kept separate from shortened source text.</summary>
+    public virtual object? GetSourceMetadata() => null;
+
     public static string CreateDedupeKey(string source, string externalId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);

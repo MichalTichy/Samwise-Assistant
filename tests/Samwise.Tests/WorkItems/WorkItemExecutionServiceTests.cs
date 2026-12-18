@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Hosting;
 using Samwise.Domain.Agents;
 using Samwise.Domain.WorkItems;
 using Samwise.Domain.WorkItems.Events;
@@ -6,6 +7,7 @@ using Samwise.Logic.Agents;
 using Samwise.Logic.Agents.Services;
 using Samwise.Logic.Prompts.Services;
 using Samwise.Logic.WorkItems.Services;
+using Samwise.Logic.WorkItems.Usecases;
 using Shared.Infrastructure.Persistence.Repositories;
 using Shared.Infrastructure.Persistence.Specifications;
 using DomainWorkItem = Samwise.Domain.WorkItems.WorkItem;
@@ -138,7 +140,51 @@ public sealed class WorkItemExecutionServiceTests
         Assert.Contains(change == "read-removed" ? ReadToolId : ToolId, failure.Reason);
     }
 
-    private static DomainWorkItem CreateApprovedWorkItem(bool automatic)
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AcceptedManualExecutionIgnoresPageCancellationButHonorsHostShutdown(bool retry, bool shutdown)
+    {
+        using var page = new CancellationTokenSource();
+        using var stopping = new CancellationTokenSource();
+        var lifetime = new TestApplicationLifetime(stopping.Token);
+        var workItem = CreateApprovedWorkItem(false, approve: retry);
+        var plan = workItem.FindCurrentPlan()!;
+        if (retry)
+        {
+            workItem.StartExecution(plan.Id, workItem.Revision, Now);
+            workItem.MarkExecutionUncertain(Now, "Previous outcome could not be verified.");
+        }
+
+        var executor = new CancellationCheckingExecutionService(() =>
+        {
+            page.Cancel();
+            if (shutdown) stopping.Cancel();
+        });
+        var repository = new WorkItemRepository(workItem);
+        var publisher = new RecordingEventPublisher();
+        Task RunAsync() => retry
+            ? new RetryWorkItemExecutionUsecaseHandler(repository, executor, publisher, TimeProvider.System, lifetime)
+                .Handle(new RetryWorkItemExecutionUsecase(workItem.Id), page.Token)
+            : new ApproveWorkItemPlanUsecaseHandler(repository, executor, publisher, TimeProvider.System, lifetime)
+                .Handle(new ApproveWorkItemPlanUsecase(workItem.Id, plan.Id, workItem.Revision), page.Token);
+
+        if (shutdown)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(RunAsync);
+        else
+            await RunAsync();
+
+        Assert.True(page.IsCancellationRequested);
+        Assert.Equal(stopping.Token, executor.Token);
+        Assert.Equal(!shutdown, executor.Completed);
+        Assert.Equal(WorkItemStatus.Approved, workItem.Status);
+        Assert.Equal(plan.Id, executor.Request?.PlanId);
+        Assert.Equal(workItem.Revision, executor.Request?.WorkItemRevision);
+    }
+
+    private static DomainWorkItem CreateApprovedWorkItem(bool automatic, bool approve = true)
     {
         var workItem = DomainWorkItem.CreateFromInbound("Create a follow-up task.", null, Now);
         var plan = new WorkItemPlan
@@ -167,7 +213,7 @@ public sealed class WorkItemExecutionServiceTests
                 ExecutionCatalogVersion = "restricted-v1", AssessedAt = Now
             });
         }
-        else
+        else if (approve)
         {
             workItem.Approve(plan.Id, workItem.Revision, Now);
         }
@@ -195,6 +241,30 @@ public sealed class WorkItemExecutionServiceTests
         public Task<IntakeResult> ClassifyAsync(IntakeRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<PlannerResult> PlanAsync(PlannerRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<AutomaticApprovalResult> AssessAutomaticApprovalAsync(AutomaticApprovalRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class TestApplicationLifetime(CancellationToken stopping) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => stopping;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() => throw new NotSupportedException();
+    }
+
+    private sealed class CancellationCheckingExecutionService(Action duringExecution) : IWorkItemExecutionService
+    {
+        public CancellationToken Token { get; private set; }
+        public WorkItemExecutionRequest? Request { get; private set; }
+        public bool Completed { get; private set; }
+        public Task ExecuteAsync(WorkItemExecutionRequest request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            Token = cancellationToken;
+            duringExecution();
+            cancellationToken.ThrowIfCancellationRequested();
+            Completed = true;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class StubPromptBuilder(ToolCatalogSnapshot catalog) : IAgentPromptBuilder

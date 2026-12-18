@@ -28,6 +28,26 @@ public sealed class EmailInboundEvent : InboundEvent
 
     public override string ExternalId => $"{EmailAccountId}:{Mailbox}:{UidValidity}:{Uid}";
 
+    public override object GetSourceMetadata() => new
+    {
+        internal_account_id = EmailAccountId,
+        account_name = AccountName,
+        account_address = AccountEmailAddress,
+        mailbox = Mailbox,
+        uid_validity = UidValidity,
+        uid = Uid,
+        message_id = MessageId,
+        sender_address = FromAddress,
+        recipient_addresses = ToAddresses,
+        sent_at = SentAt,
+        attachments = Attachments.Select(attachment => new
+        {
+            file_name = attachment.FileName,
+            content_type = attachment.ContentType,
+            captured_size = attachment.Size
+        }).ToArray()
+    };
+
     public override string GetIntakeText()
     {
         var text = new StringBuilder()

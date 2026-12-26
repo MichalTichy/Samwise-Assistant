@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.Extensions.Hosting;
 using Samwise.Logic.WorkItems.Services;
 using Shared.Infrastructure.Persistence.Repositories;
 using DomainWorkItem = Samwise.Domain.WorkItems.WorkItem;
@@ -11,7 +12,8 @@ internal sealed class ReplanWorkItemUsecaseHandler(
     IRepository<DomainWorkItem> repository,
     IWorkItemPlanningService planningService,
     IWorkItemEventPublisher eventPublisher,
-    TimeProvider timeProvider) : IRequestHandler<ReplanWorkItemUsecase>
+    TimeProvider timeProvider,
+    IHostApplicationLifetime applicationLifetime) : IRequestHandler<ReplanWorkItemUsecase>
 {
     public async Task Handle(ReplanWorkItemUsecase request, CancellationToken cancellationToken)
     {
@@ -19,6 +21,7 @@ internal sealed class ReplanWorkItemUsecaseHandler(
         workItem.Replan(timeProvider.GetUtcNow());
         await repository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        // The request is persisted. Leaving the page must not cancel accepted planning.
+        await planningService.PlanAsync(workItem.Id, applicationLifetime.ApplicationStopping);
     }
 }

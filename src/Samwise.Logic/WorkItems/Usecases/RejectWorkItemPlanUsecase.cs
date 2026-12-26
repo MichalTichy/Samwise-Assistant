@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.Extensions.Hosting;
 using Samwise.Domain.WorkItems;
 using Samwise.Logic.WorkItems.Services;
 using Shared.Infrastructure.Persistence.Repositories;
@@ -17,7 +18,8 @@ internal sealed class RejectWorkItemPlanUsecaseHandler(
     IRepository<DomainWorkItem> workItemRepository,
     IWorkItemPlanningService planningService,
     IWorkItemEventPublisher eventPublisher,
-    TimeProvider timeProvider) : IRequestHandler<RejectWorkItemPlanUsecase>
+    TimeProvider timeProvider,
+    IHostApplicationLifetime applicationLifetime) : IRequestHandler<RejectWorkItemPlanUsecase>
 {
     public async Task Handle(RejectWorkItemPlanUsecase request, CancellationToken cancellationToken)
     {
@@ -25,6 +27,7 @@ internal sealed class RejectWorkItemPlanUsecaseHandler(
         workItem.Reject(request.PlanId, request.WorkItemRevision, request.Feedback, timeProvider.GetUtcNow());
         await workItemRepository.UpdateAsync(workItem, cancellationToken);
         await eventPublisher.PublishAsync(workItem);
-        await planningService.PlanAsync(workItem.Id, cancellationToken);
+        // The request is persisted. Leaving the page must not cancel accepted planning.
+        await planningService.PlanAsync(workItem.Id, applicationLifetime.ApplicationStopping);
     }
 }

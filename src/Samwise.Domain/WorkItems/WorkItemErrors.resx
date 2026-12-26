@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="InterruptedPlanning" xml:space="preserve"><value>Planning was interrupted before a result was saved. Review the current state and request a new plan to continue.</value></data>
+</root>

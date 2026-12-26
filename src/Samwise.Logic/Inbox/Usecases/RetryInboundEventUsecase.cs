@@ -9,13 +9,14 @@ public sealed record RetryInboundEventUsecase(string InboundEventId) : IRequest;
 
 internal sealed class RetryInboundEventUsecaseHandler(
     IRepository<InboundEvent> repository,
-    IInboundEventProcessingService processingService) : IRequestHandler<RetryInboundEventUsecase>
+    IInboundEventProcessingQueue processingQueue) : IRequestHandler<RetryInboundEventUsecase>
 {
     public async Task Handle(RetryInboundEventUsecase request, CancellationToken cancellationToken)
     {
         var inboundEvent = await repository.GetRequiredByIdAsync(request.InboundEventId, cancellationToken);
         inboundEvent.PrepareForRetry();
         await repository.UpdateAsync(inboundEvent, cancellationToken);
-        await processingService.ProcessAsync(inboundEvent.Id, cancellationToken);
+        // Accepted retries use the same host-owned worker and recovery as new inputs.
+        processingQueue.Enqueue(inboundEvent.Id);
     }
 }

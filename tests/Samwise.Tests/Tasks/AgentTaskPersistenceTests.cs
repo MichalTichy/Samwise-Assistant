@@ -11,6 +11,8 @@ using Samwise.Domain.WorkItems;
 using Samwise.Infrastructure.Persistence.Marten.Storage;
 using Samwise.Infrastructure.Persistence.Marten.Migrations;
 using Samwise.Logic.Inbox.Services;
+using Samwise.Logic.Inbox.Usecases;
+using Samwise.Inputs.Manual.Events;
 using Samwise.Logic.Tasks.Usecases;
 using Samwise.Logic.WorkItems.Services;
 using Samwise.Web.Pages.Tasks;
@@ -108,6 +110,87 @@ public sealed class AgentTaskPersistenceTests
             (await Repository<Samwise.Domain.Agents.AgentInvocation>(store).GetRequiredByIdAsync(invocation.Id)).Status);
         item.Discard(Now, "Owner", "Reconciled invoice 2884; no replay");
         Assert.Equal(WorkItemStatus.Discarded, item.Status);
+    }
+
+    [Fact]
+    public async Task StartupRecoversOnlyPlanningAndItsRunningInvocationsWithoutReplayingWork()
+    {
+        if (CreateStore() is not { } store) return;
+        await using var dispose = store;
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        var workItems = Repository<WorkItem>(store);
+        var invocations = Repository<Samwise.Domain.Agents.AgentInvocation>(store);
+        var interrupted = WorkItem.CreateFromInbound("Archive invoice.", null, Now);
+        interrupted.AddContext("Keep the verified archive destination.", Now);
+        var noInvocation = WorkItem.CreateFromInbound("Restore booking.", null, Now);
+        var ready = WorkItem.CreateFromInbound("Plan ready.", null, Now);
+        ready.Status = WorkItemStatus.AwaitingApproval;
+        var executing = WorkItem.CreateFromInbound("Execution in progress.", null, Now);
+        executing.Status = WorkItemStatus.Executing;
+        foreach (var item in new[] { interrupted, noInvocation, ready, executing }) await workItems.AddAsync(item);
+        var running = new Samwise.Domain.Agents.AgentInvocation { Id = "running-planning", WorkItemId = interrupted.Id,
+            Profile = "Planning", Status = Samwise.Domain.Agents.AgentInvocationStatus.Running, StartedAt = Now };
+        var failed = new Samwise.Domain.Agents.AgentInvocation { Id = "failed-planning", WorkItemId = interrupted.Id,
+            Profile = "Planning", Status = Samwise.Domain.Agents.AgentInvocationStatus.Failed, Error = "Original error", StartedAt = Now };
+        var execution = new Samwise.Domain.Agents.AgentInvocation { Id = "running-execution", WorkItemId = executing.Id,
+            Profile = "Execution", Status = Samwise.Domain.Agents.AgentInvocationStatus.Running, StartedAt = Now };
+        foreach (var invocation in new[] { running, failed, execution }) await invocations.AddAsync(invocation);
+        async Task RecoverAsync() => await new Samwise.Logic.WorkItems.Initialization.InterruptedPlanningInitializer(
+            workItems, invocations, new Clock(Now.AddMinutes(1)), new NoEvents())
+            .InitializeAsync(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+
+        await RecoverAsync();
+        await RecoverAsync();
+
+        interrupted = await workItems.GetRequiredByIdAsync(interrupted.Id);
+        Assert.Equal(WorkItemStatus.NeedsAttention, interrupted.Status);
+        Assert.Equal("Keep the verified archive destination.", interrupted.LatestPlanningFeedback);
+        Assert.Single(interrupted.Comments, comment => comment.Body == WorkItemErrors.InterruptedPlanning);
+        Assert.Equal(WorkItemStatus.NeedsAttention, (await workItems.GetRequiredByIdAsync(noInvocation.Id)).Status);
+        Assert.Equal(WorkItemStatus.AwaitingApproval, (await workItems.GetRequiredByIdAsync(ready.Id)).Status);
+        Assert.Equal(WorkItemStatus.Executing, (await workItems.GetRequiredByIdAsync(executing.Id)).Status);
+        running = await invocations.GetRequiredByIdAsync(running.Id);
+        Assert.Equal(Samwise.Domain.Agents.AgentInvocationStatus.Failed, running.Status);
+        Assert.Equal(WorkItemErrors.InterruptedPlanning, running.Error);
+        Assert.Equal(Now.AddMinutes(1), running.FinishedAt);
+        Assert.Equal("Original error", (await invocations.GetRequiredByIdAsync(failed.Id)).Error);
+        Assert.Equal(Samwise.Domain.Agents.AgentInvocationStatus.Running, (await invocations.GetRequiredByIdAsync(execution.Id)).Status);
+    }
+
+    [Theory]
+    [InlineData(InboundEventStatus.NeedsReview)]
+    [InlineData(InboundEventStatus.Processed)]
+    public async Task AcceptedInboxRetryIsQueuedAndSurvivesPageCancellation(InboundEventStatus status)
+    {
+        if (CreateStore() is not { } store) return;
+        await using var dispose = store;
+        await store.Storage.ApplyAllConfiguredChangesToDatabaseAsync();
+        using var page = new CancellationTokenSource();
+        var inputs = Repository<InboundEvent>(store);
+        var input = new ManualInboundEvent { Id = Guid.NewGuid().ToString(), Input = "Arrange a call.",
+            ManualInputId = Guid.NewGuid().ToString(), Status = status, HandledAt = Now };
+        await inputs.AddAsync(input);
+        var queue = new CancelPageOnEnqueue(page);
+
+        await new RetryInboundEventUsecaseHandler(inputs, queue).Handle(new(input.Id), page.Token);
+
+        Assert.True(page.IsCancellationRequested);
+        Assert.Equal(input.Id, await queue.DequeueAsync(CancellationToken.None));
+        var saved = await inputs.GetRequiredByIdAsync(input.Id);
+        Assert.Equal(InboundEventStatus.Pending, saved.Status);
+        Assert.Null(saved.HandledAt);
+        Assert.Empty(saved.Outcomes);
+    }
+
+    private sealed class CancelPageOnEnqueue(CancellationTokenSource page) : IInboundEventProcessingQueue
+    {
+        private readonly InboundEventProcessingQueue queue = new();
+        public void Enqueue(string inboundEventId)
+        {
+            queue.Enqueue(inboundEventId);
+            page.Cancel();
+        }
+        public ValueTask<string> DequeueAsync(CancellationToken cancellationToken) => queue.DequeueAsync(cancellationToken);
     }
 
     [Fact]

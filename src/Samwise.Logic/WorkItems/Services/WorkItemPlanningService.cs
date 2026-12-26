@@ -223,6 +223,17 @@ internal sealed class WorkItemPlanningService(
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            // Persist recovery with a fresh token: the caller's token is already cancelled.
+            var currentWorkItem = await workItemRepository.GetByIdAsync(workItem.Id, CancellationToken.None);
+            if (currentWorkItem?.Revision == revision && currentWorkItem.Status == WorkItemStatus.Planning &&
+                currentWorkItem.NextPlanNumber == planNumber + 1)
+            {
+                currentWorkItem.MarkPlanningFailed(timeProvider.GetUtcNow(), WorkItemErrors.InterruptedPlanning);
+                currentWorkItem.AddExecutionUpdate(WorkItemErrors.InterruptedPlanning, timeProvider.GetUtcNow());
+                await workItemRepository.UpdateAsync(currentWorkItem, CancellationToken.None);
+                await eventPublisher.PublishAsync(currentWorkItem);
+            }
+
             if (invocation is not null)
             {
                 await invocationService.FailAsync(

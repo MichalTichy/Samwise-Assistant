@@ -27,6 +27,18 @@ Samwise listens on plain HTTP port `8080` inside its container and the Gateway l
 
 Samwise waits for Gateway's health endpoint before starting. The standard tool servers run independently; register them in Gateway and grant their tools as described below.
 
+## Monitoring
+
+Samwise and Codex Gateway both expose `/health`. To send their structured logs, traces and metrics to the same Gotcha project with distinct service names, enter these stack variables in Portainer or the Compose `.env` file:
+
+```dotenv
+OTEL_EXPORTER_OTLP_ENDPOINT=https://gotcha.example.com
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20YOUR_INGEST_KEY
+```
+
+Use the Gotcha server ingest key in the deployment environment. The endpoint is the HTTPS base URL. Leave the endpoint empty to disable export. [Gotcha OTLP ingestion](https://getgotcha.ru/en/docs/logs/#otlp-post-v1logs)
+
 ## Manual input API
 
 Set `SAMWISE_MANUAL_INPUT_API_KEY` to a long random value distinct from every Gateway and MCP key. A mobile Shortcut can submit directly to `POST /api/manual-input?type=<optional-hint>` with that value in the `X-Samwise-Input-Key` header. The JSON body requires only `text`; `title`, `url`, and `note` are optional. The endpoint is write-only, returns `202 Accepted`, and queues the event without waiting for intake processing or opening a confirmation page.

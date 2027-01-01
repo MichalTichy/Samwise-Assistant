@@ -29,7 +29,7 @@ Samwise waits for Gateway's health endpoint before starting. The standard tool s
 
 ## Monitoring
 
-Samwise and Codex Gateway both expose `/health`. To send their structured logs, traces and metrics to the same Gotcha project with distinct service names, enter these stack variables in Portainer or the Compose `.env` file:
+Samwise and Codex Gateway both expose `/health`. To send their structured logs, traces and metrics to the same Gotcha project with distinct service names, enter the following stack variables in Portainer or the Compose `.env` file.
 
 ```dotenv
 OTEL_EXPORTER_OTLP_ENDPOINT=https://gotcha.example.com
